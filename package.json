@@ -1,6 +1,6 @@
 {
   "name": "@zxlll/dsh-integration-env",
-  "version": "0.1.0",
+  "version": "0.1.1",
   "type": "module",
   "description": "Manage Nacos / MySQL / Redis / MongoDB / MQTT connection instances in the DSH right sidebar, pick per-conversation which ones the agent may use, and let the agent read the same selection through tools.",
   "license": "MIT",
