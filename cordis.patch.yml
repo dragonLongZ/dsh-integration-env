@@ -1,0 +1,16 @@
+# integration-env bundle patch.
+#
+# 一个 bundle，两半：
+# - `integration-env`：Host 半（实例存储、POST /integration-env/api、Agent 工具、系统提示）。
+#   没有任何外部依赖，实例清单不进这个文件——运行时由右侧面板写进用户数据文件
+#   （默认 `$DSH_HOME/plugin-data/integration-env/instances.json`，可用下面的 dataFile 覆盖），
+#   所以升级/重装插件不会覆盖你配置好的连接。
+# - Client 半由 `package.json` 的 `dsh.client` 声明，跟着这个 bundle 自动加载，不需要单独一行。
+#
+# 需要换数据文件位置时，把 config 写成：
+#   config:
+#     dataFile: 'D:/somewhere/integration-env/instances.json'
+- insert:
+    - id: integration-env
+      name: '@zxlll/dsh-integration-env'
+      config: {}

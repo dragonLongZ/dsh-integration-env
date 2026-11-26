@@ -1,0 +1,6 @@
+{
+  "meta": {
+    "title": "Integration environments",
+    "description": "Manage Nacos, MySQL, Redis and other connection instances in the right sidebar, choose which ones each conversation uses, and let the agent read the same selection through tools."
+  }
+}

@@ -1,0 +1,62 @@
+{
+  "name": "@zxlll/dsh-integration-env",
+  "version": "0.1.0",
+  "type": "module",
+  "description": "Manage Nacos / MySQL / Redis / MongoDB / MQTT connection instances in the DSH right sidebar, pick per-conversation which ones the agent may use, and let the agent read the same selection through tools.",
+  "license": "MIT",
+  "author": "zxlll",
+  "publishConfig": {
+    "access": "public"
+  },
+  "keywords": [
+    "dsh",
+    "dsh-plugin",
+    "deepseek-harness",
+    "integration",
+    "environment",
+    "nacos",
+    "mysql",
+    "redis",
+    "mongodb",
+    "mqtt"
+  ],
+  "engines": {
+    "node": ">=20",
+    "dsh": ">=0.2.0-rc.1 <0.3.0-0"
+  },
+  "exports": {
+    ".": "./index.js",
+    "./client": "./client.js",
+    "./locale/*.json": "./locale/*.json",
+    "./icon": "./icon.svg",
+    "./package.json": "./package.json"
+  },
+  "files": [
+    "index.js",
+    "lib/*.js",
+    "client.js",
+    "cordis.patch.yml",
+    "locale/*.json",
+    "icon.svg",
+    "README.md",
+    "LICENSE"
+  ],
+  "scripts": {
+    "check": "node --check index.js && node --check client.js && node check-host.mjs && node check-client.mjs",
+    "prepublishOnly": "node --check index.js && node --check client.js"
+  },
+  "dsh": {
+    "manifestVersion": 1,
+    "bundle": {
+      "patch": "./cordis.patch.yml"
+    },
+    "client": {
+      "platform": "web",
+      "immediately": true,
+      "inject": [
+        "@deepseek-ai/dsh-client-ui-conversation",
+        "@deepseek-ai/dsh-client-ui-sidebar-right"
+      ]
+    }
+  }
+}

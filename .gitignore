@@ -1,0 +1,22 @@
+# 依赖
+node_modules/
+
+# 本地性能测试产物（体积大，且 dump-config 里含本机 profile 真实配置）
+perf/
+
+# 浏览器自动化残留的 profile / 缓存
+.preview/
+.probe/
+
+# 打包与本地缓存
+*.tgz
+.npm-cache-tmp/
+
+# 编辑器 / 系统
+.vscode/
+.idea/
+.DS_Store
+Thumbs.db
+
+# 日志
+*.log
