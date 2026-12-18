@@ -237,10 +237,30 @@ function sessionIdOfExec(exec) {
   return typeof id === 'string' ? id : ''
 }
 
-/** 解析实例并检查启用状态 / kind 匹配（§7.6）。 */
-async function requireInstance(store, needle, expectedKind) {
+/**
+ * 解析实例并检查会话授权 / 启用状态 / kind 匹配（§7.6）。
+ *
+ * 会话授权是第一道硬约束：面板勾选必须在工具层生效，否则「按会话启用」只是提示词层面的
+ * 软约束，模型可以随意访问未勾选实例（含生产库）。只读查询同样受此限制。
+ */
+async function requireInstance(store, needle, expectedKind, sessionId) {
+  if (!sessionId) {
+    // 不能退回 defaultActive：拿不到会话身份就无法证明任何实例被授权。
+    throw new Error('无法确定当前会话身份，已拒绝访问集成环境实例；请在本会话中重新发起这次操作。')
+  }
   const state = await store.readState()
-  const instance = resolveInstance(state, needle)
+  const activeIds = new Set(effectiveActiveIds(state, sessionId))
+  const instance = resolveInstance(state, needle, { allowedIds: activeIds })
+  if (!activeIds.has(instance.id)) {
+    const usable = enabledEntries(state, [...activeIds]).map((entry) => entry.name)
+    throw new Error(
+      `实例「${instance.name}」未在本会话启用，禁止访问（只读查询同样禁止）。`
+      + (usable.length > 0
+        ? `本会话可用的实例：${usable.join('、')}。`
+        : '本会话当前没有启用任何实例。')
+      + '需要访问它，请让用户在右侧「集成环境」面板勾选。',
+    )
+  }
   if (expectedKind && instance.kind !== expectedKind) {
     const toolName = TOOL_NAME_BY_KIND[instance.kind]
     throw new Error(toolName
@@ -331,8 +351,8 @@ function makeListTool(store) {
           .filter((instance) => instance.activeForSession && instance.enabled)
           .map((instance) => `${instance.name}（${instance.kindLabel}）`)
         const activeText = activeNames.length > 0
-          ? `本会话启用 ${activeNames.length} 个：${activeNames.join('、')}`
-          : '本会话未启用实例'
+          ? `本会话启用 ${activeNames.length} 个：${activeNames.join('、')}。只能访问这几个，清单外实例会被工具拒绝`
+          : '本会话未启用实例；下面的实例都不能访问，需要请用户先勾选'
         // 模型要用这些名字调用工具，必须把实例清单（含 name / id / 摘要）真实给出。
         const rows = instances.map((instance) => {
           const flags = [
@@ -389,7 +409,7 @@ function makeListTool(store) {
 function makeNacosTool(store) {
   return {
     name: 'integration_env_nacos',
-    description: '读取 Nacos 的配置、服务列表或服务实例。instance 传实例名（数据库叫法同右侧面板显示的名字）。',
+    description: '读取 Nacos 的配置、服务列表或服务实例。instance 传实例名（数据库叫法同右侧面板显示的名字）。只能对本会话已启用的实例操作，未勾选的实例会被拒绝。',
     parameters: {
       type: 'object',
       properties: {
@@ -476,8 +496,8 @@ function makeNacosTool(store) {
         }
       },
     },
-    async execute(args) {
-      const instance = await requireInstance(store, args?.instance, 'nacos')
+    async execute(args, exec) {
+      const instance = await requireInstance(store, args?.instance, 'nacos', sessionIdOfExec(exec))
       return runNacos(instance, args ?? {})
     },
   }
@@ -487,7 +507,7 @@ function makeNacosTool(store) {
 function makeMysqlTool(store) {
   return {
     name: 'integration_env_mysql',
-    description: '在指定的 MySQL 实例上执行只读 SQL（默认只读，写语句会被拒绝）。',
+    description: '在指定的 MySQL 实例上执行只读 SQL（默认只读，写语句会被拒绝）。只能对本会话已启用的实例操作，未勾选的实例会被拒绝。',
     parameters: {
       type: 'object',
       properties: {
@@ -539,8 +559,8 @@ function makeMysqlTool(store) {
         return [{ type: 'text', text: lines.join('\n') }]
       },
     },
-    async execute(args) {
-      const instance = await requireInstance(store, args?.instance, 'mysql')
+    async execute(args, exec) {
+      const instance = await requireInstance(store, args?.instance, 'mysql', sessionIdOfExec(exec))
       return runMysql(instance, args ?? {})
     },
   }
@@ -550,7 +570,7 @@ function makeMysqlTool(store) {
 function makeRedisTool(store) {
   return {
     name: 'integration_env_redis',
-    description: '在指定的 Redis 实例上执行只读命令（INFO / SCAN / GET / TYPE / TTL）。',
+    description: '在指定的 Redis 实例上执行只读命令（INFO / SCAN / GET / TYPE / TTL）。只能对本会话已启用的实例操作，未勾选的实例会被拒绝。',
     parameters: {
       type: 'object',
       properties: {
@@ -618,8 +638,8 @@ function makeRedisTool(store) {
         }
       },
     },
-    async execute(args) {
-      const instance = await requireInstance(store, args?.instance, 'redis')
+    async execute(args, exec) {
+      const instance = await requireInstance(store, args?.instance, 'redis', sessionIdOfExec(exec))
       return runRedis(instance, args ?? {})
     },
   }
@@ -629,7 +649,7 @@ function makeRedisTool(store) {
 function makeTestTool(store) {
   return {
     name: 'integration_env_test',
-    description: '测试一个集成环境实例的连通性。',
+    description: '测试一个集成环境实例的连通性。只能对本会话已启用的实例操作，未勾选的实例会被拒绝。',
     parameters: {
       type: 'object',
       properties: {
@@ -664,8 +684,8 @@ function makeTestTool(store) {
         }]
       },
     },
-    async execute(args) {
-      const instance = await requireInstance(store, args?.instance)
+    async execute(args, exec) {
+      const instance = await requireInstance(store, args?.instance, undefined, sessionIdOfExec(exec))
       return testInstance(instance)
     },
   }

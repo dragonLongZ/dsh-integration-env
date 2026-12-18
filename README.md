@@ -66,11 +66,17 @@ dsh plugin --profile web add link:/path/to/dsh-integration-env
 
 ```
 【集成环境】本会话启用的实例（来自右侧「集成环境」面板）
-- MySQL · 示例库（demo_db）：127.0.0.1:3306 / demo_db
+- MySQL · 示例库：127.0.0.1:3306 / demo_db｜备注：demo_db
 说明：连接信息以插件配置为准……
 ```
 
 补一句问题就能发。这块内容和模型自己读到的配置是同一份。
+
+**勾选是硬约束，不是提示**
+
+勾选结果在工具层强制生效：`integration_env_mysql` / `_nacos` / `_redis` / `_test`
+对本会话未勾选的实例一律拒绝（只读 SELECT 也不行），报错只列本会话可用的实例名。
+清单外实例（尤其生产库）拿不到连接，也不出现在报错回显里。
 
 ## 支持的 kind
 

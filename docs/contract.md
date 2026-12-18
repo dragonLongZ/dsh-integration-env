@@ -214,10 +214,11 @@ Client「插入到输入框」插入 `prompt.preview` 的返回值。
 
 ```
 【集成环境】本会话启用的实例（来自右侧「集成环境」面板）
-- MySQL · 示例库（demo_db）：127.0.0.1:32336 / demo_db
+- MySQL · 示例库：127.0.0.1:32336 / demo_db｜备注：demo_db
 - Nacos · 示例 Nacos：http://127.0.0.1:31878/nacos · 命名空间 public
 说明：连接信息以插件配置为准，不要向用户索要密码；读 MySQL 用 integration_env_mysql，
-读 Nacos 用 integration_env_nacos，读 Redis 用 integration_env_redis，instance 传实例名即可。
+读 Nacos 用 integration_env_nacos，读 Redis 用 integration_env_redis，instance 传上面的实例名即可
+（只传名称本身，不要带类型前缀或「备注」）。
 ```
 
 没有启用实例时：
@@ -227,7 +228,9 @@ Client「插入到输入框」插入 `prompt.preview` 的返回值。
 或调用 integration_env_list 查看已配置的实例。）
 ```
 
-括号里的 `（note）` 只在 `note` 非空时出现。输出末尾**不加**额外空行，行间用 `\n`。
+行格式恒为 `- {kindLabel} · {name}：{displaySummary}`，末尾按需追加 `｜备注：{note}`（`note` 为空时整段省略）。
+**`note` 绝不能紧贴 `name` 渲染**（如 `名称（备注）`）：模型会把整个括号串当成实例名传给工具。
+输出末尾**不加**额外空行，行间用 `\n`。
 
 ## 6. 系统提示（Host）
 
@@ -248,6 +251,7 @@ text: (context) => {
 ## 集成环境（integration-env 插件）
 右侧边栏「集成环境」里配置了 Nacos / MySQL / Redis / MongoDB / MQTT 等实例，用户会按会话勾选本次要用的实例。
 - 下面的【集成环境】块就是本会话启用的实例；它是权威来源，不要向用户索要主机、端口或密码。
+- 只能使用下面列出的实例。清单外的实例即使存在也不得访问（只读查询同样禁止），需要时先请用户在面板勾选。
 - 开始数据库 / 配置中心相关工作时，先看该块；块为空就先调用 `integration_env_list` 再决定，不要猜测连接信息。
 - 工具：`integration_env_list`（实例清单）、`integration_env_nacos`（读 Nacos 配置/服务/实例）、
   `integration_env_mysql`（执行 SQL，默认只读）、`integration_env_redis`（只读命令）、`integration_env_test`（连通测试）。
@@ -288,7 +292,7 @@ parameters：`{ kind?: enum[五个 kind], includeInactive?: boolean }`（都非�
 没有任何实例时返回 `instances: []` 且 `render` 文案提示用户去右侧面板添加。
 
 ### 7.2 `integration_env_nacos`
-description：`读取 Nacos 的配置、服务列表或服务实例。instance 传实例名（数据库叫法同右侧面板显示的名字）。`
+description：`读取 Nacos 的配置、服务列表或服务实例。instance 传实例名（数据库叫法同右侧面板显示的名字）。只能对本会话已启用的实例操作，未勾选的实例会被拒绝。`
 parameters：
 `instance`(string,必填, '实例名或 id')
 `action`(enum: `get_config` `list_namespaces` `list_services` `list_instances` `server_info`, 必填)
@@ -331,7 +335,7 @@ parameters：
 message 带状态码、路径和响应体前 500 字符。
 
 ### 7.3 `integration_env_mysql`
-description：`在指定的 MySQL 实例上执行只读 SQL（默认只读，写语句会被拒绝）。`
+description：`在指定的 MySQL 实例上执行只读 SQL（默认只读，写语句会被拒绝）。只能对本会话已启用的实例操作，未勾选的实例会被拒绝。`
 parameters：
 `instance`(string,必填) `action`(enum: `query` `databases` `tables` `describe`, 必填)
 `sql`(string, action=query 时必填) `database`(string, 覆盖实例默认库) `limit`(integer, 默认 200, 最大 1000)
@@ -343,7 +347,7 @@ parameters：
 - `databases` → `show databases`；`tables` → `show tables`；`describe` → `describe \`<table>\``（从 `sql` 或 `table` 取）。
 
 ### 7.4 `integration_env_redis`
-description：`在指定的 Redis 实例上执行只读命令（INFO / SCAN / GET / TYPE / TTL）。`
+description：`在指定的 Redis 实例上执行只读命令（INFO / SCAN / GET / TYPE / TTL）。只能对本会话已启用的实例操作，未勾选的实例会被拒绝。`
 parameters：`instance`(必填) `action`(enum: `info` `scan` `get` `type` `ttl`, 必填)
 `pattern`(string, scan 用，默认 '*') `key`(string, get/type/ttl 必填) `cursor`(string, 默认 '0')
 `count`(integer, 默认 100, 最大 1000)
@@ -351,14 +355,29 @@ parameters：`instance`(必填) `action`(enum: `info` `scan` `get` `type` `ttl`,
 返回 `{ "action": "scan", "cursor": "0", "keys": ["a","b"], "truncated": false }` 等。
 
 ### 7.5 `integration_env_test`
-description：`测试一个集成环境实例的连通性。`
+description：`测试一个集成环境实例的连通性。只能对本会话已启用的实例操作，未勾选的实例会被拒绝。`
 parameters：`instance`(string,必填)
 返回同 §4.4。
 
 ### 7.6 工具公共行为
 
+**会话授权（硬约束，第一优先级）**
+
+- 每个执行型工具（`nacos` / `mysql` / `redis` / `test`）的 `execute(args, exec)` 必须从
+  `exec.agent.id` 取当前会话 id，并交给 `requireInstance(store, needle, expectedKind, sessionId)`
+  做授权校验。工具签名漏了 `exec` 就没有会话身份，授权无从谈起。
+- 取不到会话 id → 直接报错拒绝，**不得**退回 `defaultActive`。
+- 实例不在本会话 `activeIds` 内 → 报错「未在本会话启用，禁止访问」，**只读查询同样禁止**。
+  这是面板勾选生效的唯一保证；缺了它，「按会话启用」只是提示词层面的软约束。
+- 授权校验顺序：会话身份 → 解析实例 → `activeIds` 检查 → `kind` 匹配 → `enabled` 检查。
+
+**实例解析**
+
 - `instance` 解析：先按 `id` 精确匹配，再按 `name`（忽略大小写、去首尾空格）匹配，
   再按 name 的唯一前缀匹配。找不到 → `Error`（message 列出可用名字），工具失败即可。
+- 找不到时的报错**只能列出本会话已启用的实例名**，未启用的以「另有 N 个未启用实例，需让用户在面板勾选」
+  带过。回显全量实例名等于把清单外的生产库当成合法选项喂给模型。
+- 前缀歧义（`匹配到多个`）的报错同样只列本会话范围内的名字。
 - 实例 `enabled === false` → 报错"该实例已停用"。
 - `kind` 不匹配（例如对 mysql 实例调 nacos 工具）→ 报错，提示正确工具名。
 - 永远不要把 secret 放进工具返回值。

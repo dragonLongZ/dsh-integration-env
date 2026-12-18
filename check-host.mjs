@@ -345,7 +345,7 @@ async function main() {
   check('session.setActive 返回 activeIds + promptText', () => {
     assert.deepEqual(active.session.activeIds, [savedMysql.id, savedNacos.id])
     assert.ok(active.session.promptText.startsWith('【集成环境】本会话启用的实例（来自右侧「集成环境」面板）'))
-    assert.ok(active.session.promptText.includes('- MySQL · 示例库（清空密码）：127.0.0.1:32336 / demo_db'))
+    assert.ok(active.session.promptText.includes('- MySQL · 示例库：127.0.0.1:32336 / demo_db｜备注：清空密码'))
     assert.ok(active.session.promptText.includes('- Nacos · 示例 Nacos：http://127.0.0.1:31878/nacos · 命名空间 public'))
     assert.ok(active.session.promptText.includes('说明：连接信息以插件配置为准，不要向用户索要密码；读 MySQL 用 integration_env_mysql，'))
     assert.ok(active.session.promptText.trimEnd() === active.session.promptText)
@@ -353,12 +353,18 @@ async function main() {
   check('提示块与契约 §5 逐字一致', () => {
     const expected = [
       '【集成环境】本会话启用的实例（来自右侧「集成环境」面板）',
-      '- MySQL · 示例库（清空密码）：127.0.0.1:32336 / demo_db',
+      '- MySQL · 示例库：127.0.0.1:32336 / demo_db｜备注：清空密码',
       '- Nacos · 示例 Nacos：http://127.0.0.1:31878/nacos · 命名空间 public',
       '说明：连接信息以插件配置为准，不要向用户索要密码；读 MySQL 用 integration_env_mysql，',
-      '读 Nacos 用 integration_env_nacos，读 Redis 用 integration_env_redis，instance 传实例名即可。',
+      '读 Nacos 用 integration_env_nacos，读 Redis 用 integration_env_redis，instance 传上面的实例名即可',
+      '（只传名称本身，不要带类型前缀或「备注」）。',
     ].join('\n')
     assert.equal(active.session.promptText, expected)
+  })
+  check('提示块里实例名后紧跟分隔符，备注不贴在名字旁（防止模型把「名称（备注）」当实例名）', () => {
+    const text = active.session.promptText
+    assert.equal(text.includes('示例库（清空密码）'), false)
+    assert.ok(text.includes('- MySQL · 示例库：'))
   })
   const filtered = ok(await api('session.setActive', { sessionId: 'sess-b', ids: [savedMysql.id, 'ienv_not_exist'] }))
   check('session.setActive 过滤不存在的 id', () => {
@@ -428,6 +434,7 @@ async function main() {
       '## 集成环境（integration-env 插件）',
       '右侧边栏「集成环境」里配置了 Nacos / MySQL / Redis / MongoDB / MQTT 等实例，用户会按会话勾选本次要用的实例。',
       '- 下面的【集成环境】块就是本会话启用的实例；它是权威来源，不要向用户索要主机、端口或密码。',
+      '- 只能使用下面列出的实例。清单外的实例即使存在也不得访问（只读查询同样禁止），需要时先请用户在面板勾选。',
       '- 开始数据库 / 配置中心相关工作时，先看该块；块为空就先调用 `integration_env_list` 再决定，不要猜测连接信息。',
       '- 工具：`integration_env_list`（实例清单）、`integration_env_nacos`（读 Nacos 配置/服务/实例）、',
       '  `integration_env_mysql`（执行 SQL，默认只读）、`integration_env_redis`（只读命令）、`integration_env_test`（连通测试）。',
@@ -435,7 +442,7 @@ async function main() {
     ].join('\n')
     const block = [
       '【集成环境】本会话启用的实例（来自右侧「集成环境」面板）',
-      '- MySQL · 示例库（清空密码）：127.0.0.1:32336 / demo_db',
+      '- MySQL · 示例库：127.0.0.1:32336 / demo_db｜备注：清空密码',
       '- Nacos · 示例 Nacos：http://127.0.0.1:31878/nacos · 命名空间 public',
     ].join('\n')
     assert.equal(env.sections[0].text({ scope: { id: 'sess-a' } }), `${intro}\n\n${block}`)
@@ -445,9 +452,12 @@ async function main() {
   console.log('\n[8] SQL 只读拦截与实例解析')
   const mysqlTool = env.tools.find((tool) => tool.name === 'integration_env_mysql')
   const nacosTool = env.tools.find((tool) => tool.name === 'integration_env_nacos')
+  /** 工具调用的 exec：会话身份从 `agent.id` 读取（与真实 Host 一致）。 */
+  const execFor = (sessionId) => ({ agent: { id: sessionId } })
+  const sessA = execFor('sess-a')
   await checkAsync('update 语句在未连库时即被拒绝（instance=名称）', async () => {
     await assert.rejects(
-      () => mysqlTool.execute({ instance: '示例库', action: 'query', sql: 'update t set a=1' }, {}),
+      () => mysqlTool.execute({ instance: '示例库', action: 'query', sql: 'update t set a=1' }, sessA),
       (error) => {
         assert.match(error.message, /只读/)
         assert.equal(error.code, 'read-only')
@@ -457,7 +467,7 @@ async function main() {
   })
   await checkAsync('带前导注释的 update 也被拒绝（instance=id）', async () => {
     await assert.rejects(
-      () => mysqlTool.execute({ instance: savedMysql.id, action: 'query', sql: '-- 注释\n/* /* */ update t set a=1' }, {}),
+      () => mysqlTool.execute({ instance: savedMysql.id, action: 'query', sql: '-- 注释\n/* /* */ update t set a=1' }, sessA),
       /只读/,
     )
   })
@@ -472,7 +482,7 @@ async function main() {
   })
   await checkAsync('nacos 工具对 mysql 实例报错并提示正确工具名', async () => {
     await assert.rejects(
-      () => nacosTool.execute({ instance: savedMysql.id, action: 'list_namespaces' }, {}),
+      () => nacosTool.execute({ instance: savedMysql.id, action: 'list_namespaces' }, sessA),
       /integration_env_mysql/,
     )
   })
@@ -495,7 +505,7 @@ async function main() {
   })
   await checkAsync('停用实例调用工具报「已停用」（不发网络请求）', async () => {
     await assert.rejects(
-      () => nacosTool.execute({ instance: savedNacos.id, action: 'server_info' }, {}),
+      () => nacosTool.execute({ instance: savedNacos.id, action: 'server_info' }, sessA),
       /已停用/,
     )
   })
@@ -507,6 +517,85 @@ async function main() {
   ok(await api('instance.save', {
     instance: { id: savedNacos.id, kind: 'nacos', name: '示例 Nacos', enabled: true, config: nacosDraft.config },
   }))
+
+  // ── 8.5 会话授权硬约束（历史事故回归） ───────────────────────
+  console.log('\n[8.5] 会话授权硬约束')
+  // 未在本会话勾选、但全局存在的实例：这就是事故里的「生产库」。
+  const outsider = ok(await api('instance.save', {
+    instance: { kind: 'mysql', name: '未勾选生产库', note: 'prod', config: { host: '10.0.0.9', port: 3306, user: 'root', database: 'prod_db' } },
+  })).instance
+  await checkAsync('未勾选实例：只读 SELECT 也被拒绝，且不发起连接', async () => {
+    await assert.rejects(
+      () => mysqlTool.execute({ instance: '未勾选生产库', action: 'query', sql: 'select 1' }, sessA),
+      (error) => {
+        assert.match(error.message, /未在本会话启用/)
+        assert.match(error.message, /只读查询同样禁止/)
+        assert.match(error.message, /右侧「集成环境」面板勾选/)
+        return true
+      },
+    )
+  })
+  await checkAsync('未勾选实例：按 id 传入同样被拒绝', async () => {
+    await assert.rejects(
+      () => mysqlTool.execute({ instance: outsider.id, action: 'databases' }, sessA),
+      /未在本会话启用/,
+    )
+  })
+  await checkAsync('未勾选实例：integration_env_test 也拒绝（不唯一豁免入口）', async () => {
+    const testTool = env.tools.find((tool) => tool.name === 'integration_env_test')
+    await assert.rejects(
+      () => testTool.execute({ instance: '未勾选生产库' }, sessA),
+      /未在本会话启用/,
+    )
+  })
+  await checkAsync('未勾选实例：报错里给出本会话可用实例名', async () => {
+    await assert.rejects(
+      () => mysqlTool.execute({ instance: '未勾选生产库', action: 'databases' }, sessA),
+      (error) => {
+        assert.match(error.message, /本会话可用的实例：示例库/)
+        // 不能把「清空密码」这种不在启用范围内的名字列出来。
+        assert.equal(/本会话可用的实例：.*未勾选生产库/.test(error.message), false)
+        return true
+      },
+    )
+  })
+  await checkAsync('工具调用拿不到会话身份 → 拒绝，不退回 defaultActive', async () => {
+    for (const exec of [undefined, {}, { agent: {} }]) {
+      await assert.rejects(
+        () => mysqlTool.execute({ instance: '示例库', action: 'databases' }, exec),
+        /无法确定当前会话身份/,
+      )
+    }
+  })
+  await checkAsync('找不到实例时：报错只列本会话实例，不泄露未启用实例名', async () => {
+    await assert.rejects(
+      () => mysqlTool.execute({ instance: '北菜本地端生产数据库（smart_parking_dev）', action: 'databases' }, sessA),
+      (error) => {
+        assert.match(error.message, /本会话可用的实例/)
+        assert.equal(error.message.includes('未勾选生产库'), false)
+        assert.match(error.message, /另有 1 个未启用实例/)
+        return true
+      },
+    )
+  })
+  await checkAsync('本会话清空勾选后，原实例立即不可用', async () => {
+    ok(await api('session.setActive', { sessionId: 'sess-empty', ids: [] }))
+    await assert.rejects(
+      () => mysqlTool.execute({ instance: '示例库', action: 'databases' }, execFor('sess-empty')),
+      /未在本会话启用[\s\S]*没有启用任何实例/,
+    )
+  })
+  check('legacy 前缀短路漏洞已封：未勾选实例走完整解析后仍被授权校验拦截', () => {
+    // 直接校验 requireInstance 的授权顺序：解析（含前缀捷径）之后必须还有 activeIds 检查。
+    const source = readFileSync(new URL('./index.js', import.meta.url), 'utf8')
+    const body = source.slice(source.indexOf('async function requireInstance'))
+    const authIndex = body.indexOf('activeIds.has(instance.id)')
+    assert.ok(authIndex > 0, 'requireInstance 缺少 activeIds 授权检查')
+    assert.ok(body.indexOf('const instance = resolveInstance') < authIndex, '授权检查必须在解析之后')
+    assert.ok(body.indexOf('if (!sessionId)') < authIndex, '会话身份检查必须在最前面')
+  })
+  ok(await api('session.setActive', { sessionId: 'sess-a', ids: [savedMysql.id] }))
+  ok(await api('instance.delete', { id: outsider.id }))
 
   // ── 9. 并发写、删除清理 ─────────────────────────────────────
   console.log('\n[9] 并发写与删除')
@@ -541,7 +630,7 @@ async function main() {
   // ── 10. 工具 list / render ─────────────────────────────────
   console.log('\n[10] 工具 list 与 render')
   const listTool = env.tools.find((tool) => tool.name === 'integration_env_list')
-  const listValue = await listTool.execute({}, { agent: { session: { id: 'sess-a' } } })
+  const listValue = await listTool.execute({}, { agent: { id: 'sess-a' } })
   check('integration_env_list：activeForSession / readOnly / 无 secret', () => {
     assert.equal(listValue.session.id, 'sess-a')
     assert.equal(listValue.instances.length, 1)
@@ -557,6 +646,7 @@ async function main() {
     assert.equal(Array.isArray(rendered), true)
     assert.equal(rendered[0].type, 'text')
     assert.match(rendered[0].text, /1 个实例/)
+    assert.match(rendered[0].text, /只能访问这几个/)
   })
   const emptyList = await listTool.execute({ kind: 'nacos' }, { agent: { session: { id: 'sess-a' } } })
   check('integration_env_list：空结果 render 提示右侧面板', () => {
